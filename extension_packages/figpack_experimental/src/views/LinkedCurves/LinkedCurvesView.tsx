@@ -1,12 +1,31 @@
 import React, { useCallback, useMemo, useState } from "react";
 import CurvePanelCanvas from "./CurvePanelCanvas";
 
+export type XSpan = { x0: number; x1: number; label: string; color: string };
+
+export type RefLine = {
+  orientation: "vertical" | "horizontal";
+  value: number;
+  label: string;
+  color: string;
+  dashed: boolean;
+};
+
 export type CurvePanelData = {
   title: string;
   xLabel: string;
   yLabel: string;
-  xScale: "linear" | "symlog";
+  xScale: "linear" | "log" | "symlog";
   symlogConstant: number;
+  yScale: "linear" | "log";
+  xSpans: XSpan[];
+  refLines: RefLine[];
+  // error of each point, aligned with xy (NaN: no bar); absent when no curve has errors
+  yErr?: Float32Array;
+  // bands: (x, low, high) per point, flattened; band k spans bandOffsets[k] to [k + 1]
+  bandXyy?: Float32Array;
+  bandOffsets?: Int32Array;
+  bandItems?: Int32Array;
   xRange?: [number, number];
   yRange?: [number, number];
   xTicks?: number[];

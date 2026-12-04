@@ -22,7 +22,7 @@ def _write(view):
 def test_schemas_are_registered():
     schemas = get_spec_schemas()
     for name in fpj.__all__:
-        if name == "TrajectoryPanel":  # a panel of LinkedTrajectories, not a view
+        if name in ("TrajectoryPanel", "FieldPanel"):  # panels, not views
             continue
         cls = getattr(fpj, name)
         assert schemas[f"experimental.{name}"] is cls.spec_schema
@@ -57,6 +57,8 @@ def test_data_views_have_no_props():
             "TrajectoryPanel",
             "LinkedCurves",
             "RingRaster",
+            "FieldMovie",
+            "FieldPanel",
         ):
             assert getattr(fpj, name).spec_schema.props == []
     view = fpj.ClusterLens(np.random.randn(10, 3), np.arange(10) % 2)
@@ -160,7 +162,19 @@ def test_linked_curves_rejects_bad_input():
     with pytest.raises(ValueError):
         view.add_curve(p, item=0, x=[0], y=[0], style="bars")
     with pytest.raises(ValueError):
-        view.add_panel(x_scale="log")
+        view.add_panel(x_scale="ln")
+    with pytest.raises(ValueError):
+        view.add_panel(y_scale="symlog")
+    with pytest.raises(ValueError):
+        view.add_panel(x_scale="log", x_range=(0, 10))
+    with pytest.raises(ValueError):
+        view.add_band(p, item=0, x=[0, 1], y_low=[0, 1], y_high=[1])
+    with pytest.raises(ValueError):
+        view.add_x_span(p, 2, 1)
+    with pytest.raises(ValueError):
+        view.add_reference_line(p, x=1, y=1)
+    with pytest.raises(ValueError):
+        view.add_curve(p, item=0, x=[0, 1], y=[0, 1], y_err=[1])
 
 
 def test_editable_notes_stores_initial_text():
@@ -206,3 +220,148 @@ def test_ring_raster_rejects_bad_input():
     view = fpj.RingRaster(unit_ids=["a"], angles_deg=[0], spike_times_sec=[[1.0, 2.0]])
     with pytest.raises(ValueError):
         view.add_needle(name="x", t=[2.0, 1.0], angle_deg=[0, 0])
+
+
+def test_linked_curves_log_axes_bands_and_annotations_are_written():
+    view = fpj.LinkedCurves(item_labels=["a", "b"])
+    p0 = view.add_panel(x_scale="log", y_scale="log", x_range=(1, 100))
+    p1 = view.add_panel()
+    view.add_curve(
+        p0, item=0, x=[1, 10, 100], y=[1, 0.1, 0.01], y_err=[0.1, 0.01, 0.001]
+    )
+    view.add_curve(p0, item=1, x=[1, 100], y=[2, 0.02])
+    view.add_band(
+        p0, item=1, x=[1, 10, 100], y_low=[1, 0.1, 0.01], y_high=[3, 0.3, 0.03]
+    )
+    view.add_x_span(p0, 2, 20, label="window")
+    view.add_reference_line(p0, y=0.5, label="ref")
+    view.add_reference_line(p0, x=5, dashed=False)
+    view.add_curve(p1, item=0, x=[0, 1], y=[0, 1])
+    root = _write(view)
+    m0, m1 = root.attrs["panels"]
+    assert m0["x_scale"] == "log" and m0["y_scale"] == "log"
+    assert m0["has_yerr"] and m0["has_bands"]
+    assert not m1["has_yerr"] and not m1["has_bands"]
+    assert m0["x_spans"] == [
+        {"x0": 2.0, "x1": 20.0, "label": "window", "color": "#f0a020"}
+    ]
+    assert [r["orientation"] for r in m0["ref_lines"]] == ["horizontal", "vertical"]
+    # errors are aligned with the points, NaN where a curve has none
+    yerr = root["panel_0_yerr"][:]
+    assert yerr.shape == (5,) and np.isnan(yerr[3:]).all()
+    assert np.allclose(yerr[:3], [0.1, 0.01, 0.001])
+    assert root["panel_0_band_xyy"].shape == (3, 3)
+    assert list(root["panel_0_band_offsets"][:]) == [0, 3]
+    assert list(root["panel_0_band_items"][:]) == [1]
+    assert "panel_1_yerr" not in root and "panel_1_band_xyy" not in root
+
+
+def _field_movie(**kw):
+    rng = np.random.default_rng(0)
+    a = rng.standard_normal((4, 6, 8)).astype(np.float32)
+    b = 2 * a
+    b[0, 0, 0] = np.nan
+    view = fpj.FieldMovie(
+        frames=np.arange(4) * 0.5,
+        panels=[fpj.FieldPanel(data=a, title="a"), fpj.FieldPanel(data=b, title="b")],
+        **kw,
+    )
+    return view, a, b
+
+
+def test_field_movie_props_and_data_are_written():
+    view, a, b = _field_movie(
+        frame_label="t",
+        colormap="RdBu_r",
+        extent=(0, 8, 0, 6),
+        periodic=True,
+        num_columns=1,
+        fps=10,
+    )
+    view.add_points([0, 1], positions=np.full((3, 4, 2), 9.0), tail_length=1, name="p")
+    view.add_trace(np.arange(4) * 0.5, [1, 2, 3, 4], label="tr")
+    root = _write(view)
+    assert build_figure_spec(root)["props"] == {
+        "frame_label": "t",
+        "num_columns": 1,
+        "fps": 10.0,
+    }
+    assert root.attrs["view_type"] == "experimental.FieldMovie"
+    assert root["field_0"].shape == (4, 6, 8) and root["field_0"].dtype == np.uint8
+    assert root["field_0"].chunks == (1, 6, 8)
+    assert root["lut_0"].shape == (256, 3)
+    p0, p1 = root.attrs["panels"]
+    # a diverging colormap gets a symmetric range shared by both panels
+    assert p0["range"] == p1["range"] and p0["range"][0] == -p0["range"][1]
+    assert root["field_1"][0, 0, 0] == 255  # NaN code
+    # periodic positions are wrapped into the extent
+    pts = root["points_0"][:]
+    assert np.allclose(pts[..., 0], 1.0) and np.allclose(pts[..., 1], 3.0)
+    assert root.attrs["point_sets"][0]["panels"] == [0, 1]
+    assert root["trace_0"].shape == (4, 2)
+    assert root.attrs["trace_height"] > 0
+
+
+def test_field_movie_quantization_round_trips_within_a_step():
+    view, a, _ = _field_movie(
+        vmin=-3, vmax=3, quantization="uint16", shared_color_range=False
+    )
+    root = _write(view)
+    lo, hi = root.attrs["panels"][0]["range"]
+    q = root["field_0"][:].astype(float)
+    back = lo + q / root.attrs["quant_max"] * (hi - lo)
+    inside = np.abs(a) < 3
+    assert np.abs(back - a)[inside].max() <= (hi - lo) / root.attrs["quant_max"]
+
+
+def test_field_movie_log_scale_and_own_range():
+    rng = np.random.default_rng(1)
+    d = rng.uniform(0.01, 100, (2, 4, 4))
+    d[0, 0, 0] = -1  # not drawn on a log scale
+    view = fpj.FieldMovie(
+        frames=[0, 1],
+        panels=[
+            fpj.FieldPanel(data=d, scale="log"),
+            fpj.FieldPanel(data=d, vmin=0, vmax=50),
+        ],
+        colormap=["#000000", "#ffffff"],
+    )
+    root = _write(view)
+    p0, p1 = root.attrs["panels"]
+    assert p0["scale"] == "log" and p1["range"] == [0.0, 50.0]
+    assert root["field_0"][0, 0, 0] == 255
+    assert root["lut_0"][0].tolist() == [0, 0, 0] and root["lut_0"][255].tolist() == [
+        255,
+        255,
+        255,
+    ]
+
+
+def test_field_movie_rejects_bad_input():
+    import pytest
+
+    with pytest.raises(ValueError):  # frame count mismatch
+        fpj.FieldMovie(
+            frames=[0, 1, 2], panels=[fpj.FieldPanel(data=np.zeros((2, 4, 4)))]
+        )
+    with pytest.raises(ValueError):  # panels of different shapes
+        fpj.FieldMovie(
+            frames=[0, 1],
+            panels=[
+                fpj.FieldPanel(data=np.zeros((2, 4, 4))),
+                fpj.FieldPanel(data=np.zeros((2, 4, 5))),
+            ],
+        )
+    with pytest.raises(ValueError):
+        fpj.FieldMovie(frames=[1, 0], panels=[fpj.FieldPanel(data=np.zeros((2, 4, 4)))])
+    with pytest.raises(ValueError):
+        fpj.FieldMovie(
+            frames=[0, 1],
+            panels=[fpj.FieldPanel(data=np.zeros((2, 4, 4)))],
+            colormap="no-such-map-xyz",
+        )
+    view, _, _ = _field_movie()
+    with pytest.raises(ValueError):
+        view.add_points(5, positions=np.zeros((1, 4, 2)))
+    with pytest.raises(ValueError):
+        view.add_points(0, positions=np.zeros((1, 3, 2)))
