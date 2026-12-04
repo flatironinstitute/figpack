@@ -16,8 +16,13 @@ type PanelMeta = {
   title: string;
   x_label: string;
   y_label: string;
-  x_scale: "linear" | "symlog";
+  x_scale: "linear" | "log" | "symlog";
   symlog_constant: number;
+  y_scale?: "linear" | "log";
+  x_spans?: CurvePanelData["xSpans"];
+  ref_lines?: CurvePanelData["refLines"];
+  has_yerr?: boolean;
+  has_bands?: boolean;
   x_range?: [number, number];
   y_range?: [number, number];
   x_ticks?: number[];
@@ -56,6 +61,19 @@ const FPLinkedCurves: React.FC<Props> = ({ zarrGroup, width, height }) => {
             yLabel: pm.y_label,
             xScale: pm.x_scale,
             symlogConstant: pm.symlog_constant,
+            yScale: pm.y_scale || "linear",
+            xSpans: pm.x_spans || [],
+            refLines: pm.ref_lines || [],
+            yErr: pm.has_yerr ? toFloat32(await get("yerr")) : undefined,
+            bandXyy: pm.has_bands
+              ? toFloat32(await get("band_xyy"))
+              : undefined,
+            bandOffsets: pm.has_bands
+              ? toInt32(await get("band_offsets"))
+              : undefined,
+            bandItems: pm.has_bands
+              ? toInt32(await get("band_items"))
+              : undefined,
             xRange: pm.x_range,
             yRange: pm.y_range,
             xTicks: pm.x_ticks,

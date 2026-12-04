@@ -610,6 +610,49 @@ view.show(title="Linked Curves Example", open_in_browser=True)
 
 Groups are colored from a categorical palette in the order they first appear, or with `group_colors`; `item_colors` overrides both. With many items, the curves that are not highlighted are drawn fainter. A figure made with this view, showing the learning and psychometric curves of 136 mice in seven laboratories, is in [this report](https://github.com/magland/encore-reports/tree/main/papers/ibl-2021).
 
+Scaling laws are read on logarithmic axes, usually from many realizations of the same quantity, with a mean, an error and the range a slope is fitted over. Panels take `x_scale="log"` and `y_scale="log"`; `add_curve` takes `y_err` for error bars, `add_band` fills a band of an item between two curves (such as the mean plus and minus one standard error), `add_x_span` shades an interval of x, and `add_reference_line` draws a horizontal or vertical line. Here two simulated runs have eight power spectra each:
+
+```python
+import numpy as np
+from figpack_experimental.views import LinkedCurves
+
+rng = np.random.default_rng(2)
+k = np.logspace(0, 2.5, 40)
+runs = {"run A": -5 / 3, "run B": -2.0}
+labels, groups, spectra = [], [], []
+for run, slope in runs.items():
+    for i in range(8):
+        spectra.append(k**slope * np.exp(-((k / 200) ** 2)) * np.exp(rng.normal(0, 0.15, len(k))))
+        labels.append(f"{run}, realization {i + 1}")
+        groups.append(run)
+spectra = np.array(spectra)
+
+view = LinkedCurves(item_labels=labels + [f"{run}, mean" for run in runs],
+                    item_groups=groups + list(runs), num_columns=2)
+p_spec = view.add_panel(title="Spectra", x_label="k", y_label="E(k)", x_scale="log", y_scale="log")
+p_comp = view.add_panel(title="Compensated means", x_label="k", y_label="k^(5/3) E(k)",
+                        x_scale="log", y_scale="log")
+for p in (p_spec, p_comp):
+    view.add_x_span(p, 3, 30, label="fit range")
+for i, E in enumerate(spectra):
+    view.add_curve(p_spec, item=i, x=k, y=E)
+for m in range(len(runs)):
+    sel = spectra[8 * m : 8 * m + 8]
+    mean, se = sel.mean(0), sel.std(0, ddof=1) / np.sqrt(len(sel))
+    item = len(spectra) + m
+    view.add_band(p_spec, item=item, x=k, y_low=mean - se, y_high=mean + se)
+    view.add_curve(p_spec, item=item, x=k, y=mean, series="mean")
+    view.add_curve(p_comp, item=item, x=k, y=k ** (5 / 3) * mean, y_err=k ** (5 / 3) * se,
+                   style="line+markers")
+view.add_reference_line(p_comp, y=1, label="Kolmogorov")
+
+view.show(title="Linked Curves Log Axes Example", open_in_browser=True)
+```
+
+<iframe data-src="./tutorial_linked_curves_log_example/index.html?embedded=1" width="100%" height="550" frameborder="0" loading="lazy"></iframe>
+
+A band belongs to an item like a curve: it is drawn behind the curves in the item's color, hidden with its group, and drawn darker when the item is highlighted. On a log axis, values that are zero or negative are not drawn, and the lower edge of a band or an error bar that reaches below zero is drawn to the bottom of the panel. Log axes are labeled at powers of ten, with 2 and 5 between them when the panel has room.
+
 ### RingRaster View
 
 Some neurons are tuned to an angle: head-direction cells fire when the head points in one direction, and cells of the visual cortex prefer one orientation. A raster sorted by preferred angle shows their activity as stripes, but it is easier to see the population at one moment when the cells are placed on a circle at their preferred angles. The RingRaster view draws each unit as a dot on a ring that flashes when the unit spikes, at the current time of the figure's shared time axis. Clicking a time in a timeline view moves the ring there, and the ring's playback controls move the time in every view. Needles can show angle series at the same moment, such as a tracked or a decoded direction.
@@ -655,6 +698,72 @@ Units whose angles are close are moved to inner rings so that their dots do not 
 - **Clicking a time** in a timeline view (a raster, a time series graph) shows the ring at that moment.
 
 Spikes and needle samples are stored sorted by time with an index of time blocks (`block_sec`, default 10 s), and the viewer loads only the blocks near the current time, so a recording of many hours opens without loading all of its spikes. A figure made with this view, showing head-direction cells of the mouse thalamus and post-subiculum through waking and sleep, is in [this report](https://github.com/magland/encore-reports/tree/main/papers/peyrache-2015).
+
+### FieldMovie View
+
+Simulations of flows, waves and reaction-diffusion systems produce scalar fields on a grid that change in time, and they are often run in pairs: two parameter values, or an experiment and its control, on the same random numbers. A movie shows one realization at one speed, and the colors cannot be read back as numbers. The FieldMovie view draws several 2D scalar fields side by side at a shared frame, with a slider and playback. Hovering over a point shows a crosshair at that point in every panel and reads out every panel's value there. Points such as tracers can be drawn over the fields with tails, and traces can be drawn in a strip below the panels, with a cursor at the current frame. The frame axis is usually time, but it can be any parameter the fields were computed for, such as a strain or a wavenumber.
+
+Here a smooth random scalar is carried by a uniform flow on a periodic square, at two diffusivities, with tracers carried by the same flow:
+
+```python
+import numpy as np
+from figpack_experimental.views import FieldMovie, FieldPanel
+
+n, L = 128, 2 * np.pi
+rng = np.random.default_rng(0)
+k = np.fft.fftfreq(n, d=L / n) * 2 * np.pi
+KX, KY = np.meshgrid(k, k)  # x along columns, y along rows
+k2 = KX**2 + KY**2
+phi0_hat = np.fft.fft2(rng.normal(size=(n, n))) * np.exp(-k2 / 8)  # smooth random blobs
+U = np.array([0.6, 0.25])  # uniform flow
+times = np.linspace(0, 10, 101)
+
+fields, variances = [], []
+for kappa in (0.002, 0.02):
+    # exact solution: phi_hat(k, t) = phi0_hat(k) exp(-kappa k^2 t - i k.U t)
+    f = np.array([np.fft.ifft2(phi0_hat * np.exp(-kappa * k2 * t - 1j * (KX * U[0] + KY * U[1]) * t)).real
+                  for t in times], dtype=np.float32)
+    fields.append(f / f[0].std())
+    variances.append(fields[-1].var(axis=(1, 2)))
+
+# tracers carried by the flow; the view wraps them into the periodic domain
+start = rng.uniform(0, L, size=(12, 2))
+tracers = start[:, None, :] + times[None, :, None] * U
+
+view = FieldMovie(
+    frames=times,
+    frame_label="t",
+    panels=[
+        FieldPanel(data=fields[0], title="kappa = 0.002", colorbar_label="scalar"),
+        FieldPanel(data=fields[1], title="kappa = 0.02", colorbar_label="scalar"),
+    ],
+    colormap="RdBu_r",
+    extent=(0, L, 0, L),
+    periodic=True,
+    trace_y_label="variance",
+    trace_y_scale="log",
+)
+view.add_points([0, 1], positions=tracers, tail_length=2, name="tracers")
+for kappa, v in zip((0.002, 0.02), variances):
+    view.add_trace(times, v, label=f"kappa = {kappa}")
+view.show(title="Field Movie Example", open_in_browser=True)
+```
+
+<iframe data-src="./tutorial_field_movie_example/index.html?embedded=1" width="100%" height="600" frameborder="0" loading="lazy"></iframe>
+
+Each `FieldPanel` holds an array of shape (frames, ny, nx), with row 0 at the bottom; NaN is drawn transparent. `extent` gives the field's (x0, x1, y0, y1) in data units, the units of the readout and of point positions. Colors:
+
+- **`colormap`** is one of viridis, magma, cividis, gray, RdBu_r, coolwarm and PuOr_r, a list of hex colors, or any matplotlib colormap name (if matplotlib is installed). With a diverging colormap (RdBu_r, coolwarm, PuOr_r) the default range is symmetric about zero; `symmetric` overrides this.
+- **The color range** is `vmin` and `vmax`, or the 0.5th to 99.5th percentiles of the data. With `shared_color_range` (the default) the panels share one range, so they can be compared by color; a panel can set its own `colormap`, `vmin`, `vmax` and `scale`.
+- **`scale="log"`** colors by log10 of the value, for quantities such as a dissipation rate that span decades; values that are zero or negative are drawn transparent.
+
+`add_points` draws a set of points, an array of shape (items, frames, 2), over one panel or a list of panels, with a tail of `tail_length` in frame-axis units; NaN hides an item at a frame. With `periodic=True` positions are wrapped into the extent and tails are broken where they cross the boundary. `add_trace` adds a curve to the strip below the panels (`trace_y_scale` can be "log"); its legend shows each trace's value at the current frame. In the viewer:
+
+- **The slider**, **Play** (at `fps` frames per second at 1x, from 0.25x to 4x) and the step buttons set the frame; the arrow keys step and the space bar plays. Clicking or dragging in the trace strip also sets the frame.
+- **Hovering** over a field draws a crosshair at that point in every panel and shows the value of each panel there (with ≥ or ≤ where the value is clipped by the color range).
+- **Checkboxes** show and hide each set of points.
+
+Fields are quantized to 8 bits over each panel's color range (`quantization="uint16"` keeps 16 bits, for a finer readout) and stored one frame per chunk, and the viewer loads only the frames it shows, a few ahead while playing. Playback waits for frames that are still loading. A frame of n x n pixels takes up to n² bytes per panel (2n² with 16 bits) before compression, and fields with fine structure compress little, so long movies of large grids may need to be downsampled in space or time.
 
 ## MountainLayout
 

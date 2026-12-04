@@ -14,6 +14,7 @@ from .StackedTraces import StackedTraces
 from .LinkedTrajectories import LinkedTrajectories, TrajectoryPanel
 from .LinkedCurves import LinkedCurves
 from .RingRaster import RingRaster
+from .FieldMovie import FieldMovie, FieldPanel
 
 __all__ = [
     "EditableNotes",
@@ -29,4 +30,6 @@ __all__ = [
     "TrajectoryPanel",
     "LinkedCurves",
     "RingRaster",
+    "FieldMovie",
+    "FieldPanel",
 ]
