@@ -37,6 +37,7 @@ export interface SVGContext {
   fillRect(x: number, y: number, width: number, height: number): void;
   strokeRect(x: number, y: number, width: number, height: number): void;
   fillText(text: string, x: number, y: number): void;
+  measureText(text: string): TextMetrics;
   clearRect(x: number, y: number, width: number, height: number): void;
   setLineDash(segments: number[]): void;
   getLineDash(): number[];
@@ -86,6 +87,23 @@ class SVGContextImpl implements SVGContext {
 
   constructor(width: number, height: number) {
     this.canvas = { width, height };
+  }
+
+  private measureContext: CanvasRenderingContext2D | null = null;
+
+  // Text is measured on an offscreen canvas with the current font
+  measureText(text: string): TextMetrics {
+    if (!this.measureContext) {
+      this.measureContext = document.createElement("canvas").getContext("2d");
+    }
+    const ctx = this.measureContext;
+    if (!ctx) {
+      // rough fallback: 0.6 em per character
+      const size = parseFloat(this.font) || 10;
+      return { width: 0.6 * size * text.length } as TextMetrics;
+    }
+    ctx.font = this.font;
+    return ctx.measureText(text);
   }
 
   private colorToString(

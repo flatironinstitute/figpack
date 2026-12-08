@@ -8,6 +8,17 @@ import { DrawForExportFunction } from "src/figpack-interface";
 import { useTimeseriesGraphClient } from "./useTimeseriesGraphClient";
 import { createDraw } from "./drawFunction";
 import { useTimeAnnotations } from "./useTimeAnnotations";
+import {
+  ChannelDisplay,
+  channelGroups,
+  channelName,
+  channelPlacements,
+  defaultChannelDisplay,
+  isStacked,
+} from "./channelLayout";
+import { AmplitudeControls, ChannelSelector } from "./ChannelControls";
+import { channelLabelsMarginWidth } from "./rendering/paintChannelLabels";
+import { defaultLabelFontSize } from "../../shared/viewStyle";
 
 export const FPTimeseriesGraph: React.FC<{
   zarrGroup: ZarrGroup;
@@ -70,12 +81,15 @@ export const FPTimeseriesGraphChild: React.FC<{
     yMax: number;
   } | null>(null);
 
+  const [channelDisplay, setChannelDisplay] = useState<ChannelDisplay>(
+    defaultChannelDisplay,
+  );
+
   const globalYRange = useMemo(() => {
     let yMin: number | undefined = undefined;
     let yMax: number | undefined = undefined;
-    for (const s of client?.series || []) {
+    for (const [seriesIndex, s] of (client?.series || []).entries()) {
       if (s.seriesType === "line" || s.seriesType === "marker") {
-        console.log("series yMin/yMax:", s.seriesType, s.yMin, s.yMax);
         if (yMin === undefined || s.yMin < yMin) {
           yMin = s.yMin;
         }
@@ -83,11 +97,14 @@ export const FPTimeseriesGraphChild: React.FC<{
           yMax = s.yMax;
         }
       } else if (s.seriesType === "uniform") {
-        console.log("series yMin/yMax:", s.seriesType, s.yMin, s.yMax);
-        for (let ch = 0; ch < s.nChannels; ch++) {
-          const offset = s.channelSpacing ? -ch * s.channelSpacing : 0;
-          const channelYMin = s.yMin + offset;
-          const channelYMax = s.yMax + offset;
+        const scale = channelDisplay.amplitudeScale;
+        for (const { offset } of channelPlacements(
+          s,
+          seriesIndex,
+          channelDisplay,
+        )) {
+          const channelYMin = s.yMin * scale + offset;
+          const channelYMax = s.yMax * scale + offset;
           if (yMin === undefined || channelYMin < yMin) {
             yMin = channelYMin;
           }
@@ -98,7 +115,31 @@ export const FPTimeseriesGraphChild: React.FC<{
       }
     }
     return { yMin, yMax };
-  }, [client]);
+  }, [client, channelDisplay]);
+
+  // Stacked uniform series are labeled by channel name in the left margin,
+  // in place of the y tick values
+  const hasChannelLabels = useMemo(
+    () => !!client?.series.some(isStacked),
+    [client],
+  );
+
+  const leftMargin = useMemo(() => {
+    if (!client || !hasChannelLabels) return undefined;
+    const names: string[] = [];
+    for (const s of client.series) {
+      if (!isStacked(s)) continue;
+      for (let ch = 0; ch < s.nChannels; ch++) names.push(channelName(s, ch));
+    }
+    const ctx = document.createElement("canvas").getContext("2d");
+    if (!ctx) return undefined;
+    const labelsWidth = channelLabelsMarginWidth(ctx, names, client.style);
+    // the rotated y label is centered 8.5 + fontSize / 2 from the left edge
+    const yLabelWidth = client.yLabel
+      ? 8.5 + (client.style.labelFontSize ?? defaultLabelFontSize) + 2
+      : 0;
+    return Math.max(30, Math.ceil(labelsWidth + yLabelWidth));
+  }, [client, hasChannelLabels]);
 
   const draw = useMemo(() => {
     if (!client) return undefined;
@@ -115,6 +156,7 @@ export const FPTimeseriesGraphChild: React.FC<{
       yRangeMode,
       customYRange,
       fixedYRange: client.yRange,
+      channelDisplay,
     });
   }, [
     visibleStartTimeSec,
@@ -123,6 +165,7 @@ export const FPTimeseriesGraphChild: React.FC<{
     globalYRange,
     yRangeMode,
     customYRange,
+    channelDisplay,
   ]);
 
   const [yRangeUsedByDraw, setYRangeUsedByDraw] = useState<{
@@ -132,12 +175,12 @@ export const FPTimeseriesGraphChild: React.FC<{
 
   const yAxisInfo = useMemo(() => {
     return {
-      showTicks: true,
+      showTicks: !hasChannelLabels,
       yMin: yRangeUsedByDraw ? yRangeUsedByDraw.yMin : 0,
       yMax: yRangeUsedByDraw ? yRangeUsedByDraw.yMax : 10,
       yLabel: client ? client.yLabel : "",
     };
-  }, [yRangeUsedByDraw, client]);
+  }, [yRangeUsedByDraw, client, hasChannelLabels]);
 
   useEffect(() => {
     if (!context) return;
@@ -161,8 +204,67 @@ export const FPTimeseriesGraphChild: React.FC<{
     client?.allowAnnotation ?? false,
   );
 
+  const groups = useMemo(() => (client ? channelGroups(client) : []), [client]);
+  const nUniformChannels = groups.reduce((n, g) => n + g.channels.length, 0);
+
+  const channelActions = useMemo(() => {
+    const actions = [];
+    if (hasChannelLabels) {
+      actions.push({
+        id: "amplitude",
+        label: "Amplitude",
+        inline: false,
+        component: (
+          <AmplitudeControls
+            amplitudeScale={channelDisplay.amplitudeScale}
+            setAmplitudeScale={(amplitudeScale) =>
+              setChannelDisplay((d) => ({ ...d, amplitudeScale }))
+            }
+          />
+        ),
+      });
+    }
+    if (nUniformChannels > 1) {
+      actions.push({
+        id: "channels",
+        label: "Channels",
+        inline: false,
+        component: (
+          <ChannelSelector
+            groups={groups}
+            hidden={channelDisplay.hidden}
+            setHidden={(hidden) => setChannelDisplay((d) => ({ ...d, hidden }))}
+          />
+        ),
+      });
+    }
+    return actions;
+  }, [hasChannelLabels, nUniformChannels, groups, channelDisplay]);
+
   const customToolbarActions = useMemo(() => {
+    const divider =
+      channelActions.length > 0 && annotation.toolbarActions.length > 0
+        ? [
+            {
+              id: "channel-actions-divider",
+              label: "",
+              inline: false,
+              component: (
+                <div
+                  style={{
+                    width: "1px",
+                    height: "20px",
+                    backgroundColor: "#dee2e6",
+                    margin: "0 4px",
+                  }}
+                />
+              ),
+            },
+          ]
+        : [];
     return [
+      ...channelActions,
+      ...divider,
       ...annotation.toolbarActions,
       {
         id: "y-range-mode",
@@ -199,7 +301,7 @@ export const FPTimeseriesGraphChild: React.FC<{
         ),
       },
     ];
-  }, [yRangeMode, annotation.toolbarActions]);
+  }, [yRangeMode, annotation.toolbarActions, channelActions]);
 
   const gridlineOpts = useMemo(
     () => ({
@@ -229,6 +331,7 @@ export const FPTimeseriesGraphChild: React.FC<{
         setMargins(margins);
       }}
       yAxisInfo={yAxisInfo}
+      leftMargin={leftMargin}
       hideNavToolbar={client?.hideNavToolbar ?? false}
       hideTimeAxisLabels={client?.hideTimeAxisLabels ?? false}
       gridlineOpts={gridlineOpts}

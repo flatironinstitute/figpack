@@ -464,7 +464,7 @@ const TimeScrollView3: FunctionComponent<Props> = ({
         timeTicks,
         margins,
         gridlineOpts,
-        yTickSet,
+        yTickSet: yAxisInfo?.showTicks ? yTickSet : undefined,
         yLabel: yAxisInfo?.yLabel,
         width: opts.width,
         height: opts.height,

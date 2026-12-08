@@ -156,6 +156,8 @@ graph.show(title="Uniform Timeseries Example", open_in_browser=True)
 
 The full 1000 seconds are shown initially. Zoom in to see individual samples; the data shown is fetched at the resolution needed for the current range.
 
+When `channel_spacing` (or `auto_channel_spacing`) is set, the channels are stacked with channel 0 at the top, and each is labeled by name at the left of the plot, at the height of its zero line, in place of the y tick values. The labels stay in place while panning and zooming in time; when the channels are too close together for every label to fit, some labels are skipped. The toolbar then has two more controls. The "Channels" button opens a list for showing and hiding channels (with a filter box, "All" and "None", and an "only" button on each row); the shown channels are restacked to fill the height. The A− and A+ buttons scale the amplitude of the traces without changing their spacing, and the factor shown next to them resets it. These settings are not saved with the figure.
+
 <iframe data-src="./tutorial_uniform_timeseries/index.html?embedded=1" width="100%" height="400" frameborder="0" loading="lazy"></iframe>
 
 ### Real-World Example

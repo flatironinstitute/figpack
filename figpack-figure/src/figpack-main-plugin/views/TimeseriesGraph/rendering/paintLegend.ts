@@ -1,5 +1,6 @@
 import { TimeseriesGraphClient } from "../TimeseriesGraphClient";
 import { canvasFont, defaultLegendFontSize } from "../../../shared/viewStyle";
+import { channelKey } from "../channelLayout";
 
 export const paintLegend = (
   context: CanvasRenderingContext2D,
@@ -8,6 +9,7 @@ export const paintLegend = (
     margins: { left: number; top: number; right: number; bottom: number };
     canvasWidth: number;
     canvasHeight: number;
+    hiddenChannels?: Set<string>;
   },
 ) => {
   if (!client) return;
@@ -23,12 +25,13 @@ export const paintLegend = (
     shape?: string;
   }> = [];
 
-  for (const s of client.series) {
+  for (const [seriesIndex, s] of client.series.entries()) {
     if (s.seriesType === "interval") continue; // Skip interval series
 
     if (s.seriesType === "uniform") {
-      // Add each channel as a separate legend entry
+      // Add each visible channel as a separate legend entry
       for (let i = 0; i < s.nChannels; i++) {
+        if (options.hiddenChannels?.has(channelKey(seriesIndex, i))) continue;
         legendEntries.push({
           name: s.channelNames[i] || `Channel ${i}`,
           color: s.colors[i] || "blue",
@@ -38,7 +41,6 @@ export const paintLegend = (
       }
     } else {
       // Regular series
-      const seriesIndex = client.series.indexOf(s);
       const name = client.seriesNames?.[seriesIndex] || "untitled";
 
       if (s.seriesType === "line") {

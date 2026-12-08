@@ -273,7 +273,10 @@ class TimeseriesGraph(FigpackView):
             channel_names: Optional list of channel names
             colors: Optional list of colors for each channel
             width: Line width
-            channel_spacing: Vertical spacing between channels
+            channel_spacing: Vertical spacing between channels, which stacks
+                them with channel 0 at the top. Stacked channels are labeled by
+                name at the left of the plot (in place of y tick values), and
+                the viewer can hide channels and scale their amplitude
             auto_channel_spacing: sets channel spacing to this multiple of the estimated RMS noise level
             timestamps_for_inserting_nans: Optional array of timestamps used to determine where to insert NaNs in the data
         """

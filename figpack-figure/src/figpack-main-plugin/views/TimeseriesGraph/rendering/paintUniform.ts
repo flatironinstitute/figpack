@@ -1,13 +1,18 @@
 import { UniformSeries, UniformSeriesData } from "../types";
+import { ChannelPlacement } from "../channelLayout";
+
+type UniformPaintOptions = {
+  timeToPixel: (t: number) => number;
+  valueToPixel: (v: number) => number;
+  placements: ChannelPlacement[];
+  amplitudeScale: number;
+};
 
 export const paintUniformWithData = (
   context: CanvasRenderingContext2D,
   series: UniformSeries,
   data: UniformSeriesData,
-  options: {
-    timeToPixel: (t: number) => number;
-    valueToPixel: (v: number) => number;
-  },
+  options: UniformPaintOptions,
 ) => {
   if (data.isDownsampled) {
     paintDownsampledChannels(context, data, series, options);
@@ -20,19 +25,13 @@ const paintOriginalChannels = (
   context: CanvasRenderingContext2D,
   visibleData: UniformSeriesData,
   series: UniformSeries,
-  options: {
-    timeToPixel: (t: number) => number;
-    valueToPixel: (v: number) => number;
-  },
+  options: UniformPaintOptions,
 ) => {
-  const { timeToPixel, valueToPixel } = options;
+  const { timeToPixel, valueToPixel, placements, amplitudeScale } = options;
 
-  for (let channelIndex = 0; channelIndex < series.nChannels; channelIndex++) {
+  for (const { channelIndex, offset } of placements) {
     const color = series.colors[channelIndex] || "blue";
     const dataArray = visibleData.data[channelIndex];
-    const offset = series.channelSpacing
-      ? -channelIndex * series.channelSpacing
-      : 0;
 
     context.strokeStyle = color;
     context.lineWidth = series.width;
@@ -41,7 +40,7 @@ const paintOriginalChannels = (
     context.beginPath();
     for (let i = 0; i < visibleData.length; i++) {
       const time = visibleData.startTimeSec + i / visibleData.samplingFrequency;
-      const value = dataArray[i] + offset;
+      const value = dataArray[i] * amplitudeScale + offset;
       const x = timeToPixel(time);
       const y = valueToPixel(value);
 
@@ -59,19 +58,13 @@ const paintDownsampledChannels = (
   context: CanvasRenderingContext2D,
   visibleData: UniformSeriesData,
   series: UniformSeries,
-  options: {
-    timeToPixel: (t: number) => number;
-    valueToPixel: (v: number) => number;
-  },
+  options: UniformPaintOptions,
 ) => {
-  const { timeToPixel, valueToPixel } = options;
+  const { timeToPixel, valueToPixel, placements, amplitudeScale } = options;
 
-  for (let channelIndex = 0; channelIndex < series.nChannels; channelIndex++) {
+  for (const { channelIndex, offset } of placements) {
     const color = series.colors[channelIndex] || "blue";
     const minMaxData = visibleData.data[channelIndex];
-    const offset = series.channelSpacing
-      ? -channelIndex * series.channelSpacing
-      : 0;
 
     context.strokeStyle = color;
     context.lineWidth = series.width;
@@ -80,8 +73,8 @@ const paintDownsampledChannels = (
     context.beginPath();
     for (let i = 0; i < visibleData.length; i++) {
       const time = visibleData.startTimeSec + i / visibleData.samplingFrequency;
-      const minValue = minMaxData[i * 2] + offset;
-      const maxValue = minMaxData[i * 2 + 1] + offset;
+      const minValue = minMaxData[i * 2] * amplitudeScale + offset;
+      const maxValue = minMaxData[i * 2 + 1] * amplitudeScale + offset;
       const x = timeToPixel(time);
       const yMin = valueToPixel(minValue);
       const yMax = valueToPixel(maxValue);

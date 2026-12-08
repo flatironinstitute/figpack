@@ -5,6 +5,17 @@ import { paintInterval } from "./rendering/paintInterval";
 import { paintUniformWithData } from "./rendering/paintUniform";
 import { paintLegend } from "./rendering/paintLegend";
 import {
+  ChannelLabel,
+  paintChannelLabels,
+} from "./rendering/paintChannelLabels";
+import {
+  ChannelDisplay,
+  ChannelPlacement,
+  channelName,
+  channelPlacements,
+  isStacked,
+} from "./channelLayout";
+import {
   loadOriginalData,
   loadDownsampledData,
   selectDownsampleFactor,
@@ -18,6 +29,7 @@ export const createDraw = ({
   yRangeMode,
   customYRange,
   fixedYRange,
+  channelDisplay,
 }: {
   visibleStartTimeSec: number;
   visibleEndTimeSec: number;
@@ -28,6 +40,7 @@ export const createDraw = ({
   // y range set by the figure (y_range); used as is, without padding, unless
   // the user has zoomed in y
   fixedYRange?: { yMin: number; yMax: number } | null;
+  channelDisplay: ChannelDisplay;
 }) => {
   return async (
     context: CanvasRenderingContext2D,
@@ -49,6 +62,7 @@ export const createDraw = ({
     // Load data and collect y-limits for each series
     const loadedSeriesData: Array<{
       series: (typeof client.series)[number];
+      placements?: ChannelPlacement[];
       data?: {
         data: Float32Array[];
         startTimeSec: number;
@@ -74,7 +88,8 @@ export const createDraw = ({
       }
     };
 
-    for (const s of client.series) {
+    const { amplitudeScale } = channelDisplay;
+    for (const [seriesIndex, s] of client.series.entries()) {
       if (s.seriesType === "line" || s.seriesType === "marker") {
         // Extract visible y values
         const visibleYValues: number[] = [];
@@ -91,6 +106,11 @@ export const createDraw = ({
         // Interval series don't contribute to y-limits
         loadedSeriesData.push({ series: s });
       } else if (s.seriesType === "uniform") {
+        const placements = channelPlacements(s, seriesIndex, channelDisplay);
+        if (placements.length === 0) {
+          loadedSeriesData.push({ series: s, placements });
+          continue;
+        }
         try {
           // Calculate visible timepoints and downsample factor
           const visibleDuration = visibleEndTimeSec - visibleStartTimeSec;
@@ -113,14 +133,6 @@ export const createDraw = ({
               visibleEndTimeSec,
             );
             if (o.canceled) return;
-            // Collect y-limits from all channels including offsets
-            for (let ch = 0; ch < uniformData.data.length; ch++) {
-              const offset = s.channelSpacing ? -ch * s.channelSpacing : 0;
-              const values = Array.from(uniformData.data[ch]).map(
-                (v) => v + offset,
-              );
-              updateWindowYRange(values);
-            }
           } else {
             uniformData = await loadDownsampledData(
               s,
@@ -129,22 +141,21 @@ export const createDraw = ({
               visibleEndTimeSec,
             );
             if (o.canceled) return;
-            // Collect y-limits from min/max values of all channels including offsets
-            for (let ch = 0; ch < uniformData.data.length; ch++) {
-              const offset = s.channelSpacing ? -ch * s.channelSpacing : 0;
-              const values = Array.from(uniformData.data[ch]).map(
-                (v) => v + offset,
-              );
-              updateWindowYRange(values);
-            }
           }
-          loadedSeriesData.push({ series: s, data: uniformData });
+          // Collect y-limits from the visible channels including offsets
+          for (const { channelIndex, offset } of placements) {
+            const values = Array.from(uniformData.data[channelIndex]).map(
+              (v) => v * amplitudeScale + offset,
+            );
+            updateWindowYRange(values);
+          }
+          loadedSeriesData.push({ series: s, placements, data: uniformData });
         } catch (error) {
           console.error(
             "Failed to load uniform series data for y-limits:",
             error,
           );
-          loadedSeriesData.push({ series: s });
+          loadedSeriesData.push({ series: s, placements });
         }
       }
     }
@@ -199,7 +210,7 @@ export const createDraw = ({
     };
 
     // Render all series using loaded data
-    for (const { series: s, data } of loadedSeriesData) {
+    for (const { series: s, placements, data } of loadedSeriesData) {
       const prevStrokeStyle = context.strokeStyle;
       const prevFillStyle = context.fillStyle;
       const prevLineWidth = context.lineWidth;
@@ -225,10 +236,12 @@ export const createDraw = ({
           timeToPixel,
           canvasHeight,
         });
-      } else if (s.seriesType === "uniform" && data) {
+      } else if (s.seriesType === "uniform" && data && placements) {
         paintUniformWithData(context, s, data, {
           timeToPixel,
           valueToPixel,
+          placements,
+          amplitudeScale,
         });
       }
       // Restore styles
@@ -241,8 +254,35 @@ export const createDraw = ({
     // Restore canvas state (removes clipping)
     context.restore();
 
+    // Channel labels go in the left margin, so they are painted after the
+    // clipping is removed
+    const channelLabels: ChannelLabel[] = [];
+    for (const { series: s, placements } of loadedSeriesData) {
+      if (!isStacked(s) || !placements) continue;
+      for (const { channelIndex, offset } of placements) {
+        channelLabels.push({
+          name: channelName(s, channelIndex),
+          value: offset,
+          color: s.colors[channelIndex] || "blue",
+        });
+      }
+    }
+    if (channelLabels.length > 0) {
+      paintChannelLabels(context, channelLabels, {
+        valueToPixel,
+        margins,
+        canvasHeight,
+        style: client.style,
+      });
+    }
+
     // Paint legend after restoring canvas state (so it's not clipped)
-    paintLegend(context, client, { margins, canvasWidth, canvasHeight });
+    paintLegend(context, client, {
+      margins,
+      canvasWidth,
+      canvasHeight,
+      hiddenChannels: channelDisplay.hidden,
+    });
 
     return {
       yRange: {
