@@ -1,6 +1,6 @@
 # Change Log
 
-## [Unreleased]
+## [0.4.8] - 2026-12-07
 
 - TimeseriesGraph: the channels of a uniform series with `channel_spacing` (stacked channels) are labeled by name at the left of the plot, at the height of each channel's zero line, in place of the y tick values, which only reflected the offsets. The left margin grows to fit the names, and labels that would overlap are skipped. A "Channels" button lists the stacked channels with checkboxes, a filter box, "All" and "None", and an "only" button per channel; hidden channels are left out of the plot, the y range and the legend, and the shown ones are restacked. A− and A+ buttons scale the trace amplitudes by 1.5 without changing the spacing. These controls are in the second toolbar row, before the annotation controls. Documented in the basic views tutorial, with a new example (examples/views/example_timeseries_graph_lfp_channels.py)
 - SVG export of a TimeseriesGraph with line, marker or uniform series failed with "measureText is not a function"; the SVG context now measures text on an offscreen canvas. The export also leaves out the y tick values when the view hides them
