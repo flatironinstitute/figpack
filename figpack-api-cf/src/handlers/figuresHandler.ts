@@ -1,5 +1,6 @@
 import { authenticateUser, validateApiKey } from '../auth';
 import { API_LIMITS, DEFAULT_BUCKET_NAME } from '../config';
+import { deleteFigureFiles, FigureDeleteError, FigureFilesResult } from '../figureFiles';
 import { updateFigureJson } from '../figureJsonManager';
 import { checkEphemeralFigureLimit } from '../rateLimit';
 import { Bucket, Env, Figure, RateLimitResult } from '../types';
@@ -661,38 +662,19 @@ export async function handleDeleteFigure(request: Request, env: Env, rateLimitRe
 			);
 		}
 
-		// It's very difficult (if not impossible) to delete all the figure files
-		// in a cloudflare worker. DOMParser is used by aws-s3 but not supported in cloudflare workers.
-		// So instead, we're going to set deleted=true in the figpack.json file to mark it as deleted.
-		// and then we'll find a way to clean up the files later.
-
-		await updateFigureJson(figureUrl, env, { deleted: true });
-
-		// // List all objects with the figure's prefix
-		// let continuationToken: string | undefined;
-		// const objectsToDelete: string[] = [];
-
-		// do {
-		// 	const result = await listObjects(s3Bucket, keyPrefix, { continuationToken });
-		// 	console.log(result);
-		// 	objectsToDelete.push(...result.objects.map((obj) => obj.Key));
-		// 	continuationToken = result.continuationToken;
-		// } while (continuationToken);
-
-		// // Double check that all keys are within the figure's directory
-		// for (const key of objectsToDelete) {
-		// 	const url0 = `${bucketBaseUrl}/${key}`;
-		// 	if (!url0.startsWith(figureUrlWithoutIndexHtml)) {
-		// 		throw new Error(`Internal error: Attempting to delete key outside of figure directory: ${key}`);
-		// 	}
-		// }
-
-		// // Delete the objects from S3
-		// if (objectsToDelete.length > 0) {
-		// 	console.log(`Deleting ${objectsToDelete.length} objects for figure ${figureUrl}: `, objectsToDelete);
-		// 	await deleteObjects(s3Bucket, objectsToDelete);
-		// 	numFilesDeleted = objectsToDelete.length;
-		// }
+		// Remove the figure's files from the bucket; the database row goes only once they are gone,
+		// so a failed delete leaves the figure listed and can be retried.
+		let result: FigureFilesResult;
+		try {
+			result = await deleteFigureFiles(figureUrl, figure.bucket, env);
+		} catch (error) {
+			if (!(error instanceof FigureDeleteError)) throw error;
+			const message =
+				error.stage === 'files'
+					? 'Failed to delete some of the figure files. The figure is marked as deleted; try deleting it again.'
+					: error.message;
+			return json({ success: false, message }, 500);
+		}
 
 		// Delete the figure from database
 		await env.figpack_db.prepare('DELETE FROM figures WHERE figure_url = ?').bind(figureUrl).run();
@@ -700,8 +682,11 @@ export async function handleDeleteFigure(request: Request, env: Env, rateLimitRe
 		return json(
 			{
 				success: true,
-				message: 'Figure deleted successfully',
-				numFilesDeleted: 0,
+				message: result.filesDeleted
+					? 'Figure deleted successfully'
+					: 'Figure deleted. Its bucket uses client-managed credentials, so its files were marked as deleted but not removed.',
+				numFilesDeleted: result.numFilesDeleted,
+				filesDeleted: result.filesDeleted,
 			},
 			200,
 			{
