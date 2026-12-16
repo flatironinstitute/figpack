@@ -558,14 +558,36 @@ def _determine_content_type(file_path: str) -> str:
     Determine content type for upload based on file extension
     """
     file_name = file_path.split("/")[-1]
-    extension = file_name.split(".")[-1] if "." in file_name else ""
+    extension = file_name.split(".")[-1].lower() if "." in file_name else ""
 
     content_type_map = {
         "json": "application/json",
         "html": "text/html",
         "css": "text/css",
         "js": "application/javascript",
+        "mjs": "application/javascript",
+        "map": "application/json",
+        "wasm": "application/wasm",
+        "txt": "text/plain",
+        "csv": "text/csv",
+        "webmanifest": "application/manifest+json",
         "png": "image/png",
+        "jpg": "image/jpeg",
+        "jpeg": "image/jpeg",
+        "gif": "image/gif",
+        "webp": "image/webp",
+        "avif": "image/avif",
+        "svg": "image/svg+xml",
+        "ico": "image/x-icon",
+        "woff": "font/woff",
+        "woff2": "font/woff2",
+        "ttf": "font/ttf",
+        "otf": "font/otf",
+        "mp3": "audio/mpeg",
+        "mp4": "video/mp4",
+        "webm": "video/webm",
+        "ogg": "audio/ogg",
+        "wav": "audio/wav",
         "zattrs": "application/json",
         "zgroup": "application/json",
         "zarray": "application/json",
