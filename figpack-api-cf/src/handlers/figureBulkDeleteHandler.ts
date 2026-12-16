@@ -1,6 +1,6 @@
 import { validateApiKey } from '../auth';
 import { API_LIMITS } from '../config';
-import { updateFigureJson } from '../figureJsonManager';
+import { deleteFigureFiles, FigureDeleteError } from '../figureFiles';
 import { runLimited } from '../s3Copy';
 import { Env, RateLimitResult } from '../types';
 import { json } from '../utils';
@@ -10,8 +10,9 @@ type BulkDeleteFailure = { figureUrl: string; message: string };
 
 // POST /figures/delete-bulk { figureUrls: string[] }
 // Deletes up to MAX_BATCH_DELETE_FIGURES figures the user owns (admins: any figure) the same way as
-// /figures/delete: marks figpack.json as deleted, then removes the database row. Pinned figures are
-// skipped so a select-all cannot remove them. Figures that were not deleted are listed in `failed`.
+// /figures/delete: removes all the figure's files from its bucket, then its database row. Pinned figures
+// are skipped so a select-all cannot remove them. Figures that were not deleted are listed in `failed`
+// (and keep their row); `filesNotRemoved` lists deleted figures whose bucket the server cannot delete from.
 export async function handleDeleteBulkFigures(request: Request, env: Env, rateLimitResult: RateLimitResult): Promise<Response> {
 	try {
 		const apiKey = request.headers.get('x-api-key');
@@ -48,15 +49,20 @@ export async function handleDeleteBulkFigures(request: Request, env: Env, rateLi
 			else deletable.push(url);
 		}
 
-		// Only figures whose figpack.json was marked as deleted lose their database row
+		// Only figures whose files were removed lose their database row
 		const deleted: string[] = [];
+		const filesNotRemoved: string[] = [];
+		let numFilesDeleted = 0;
 		await runLimited(deletable, 6, async (url) => {
 			try {
-				await updateFigureJson(url, env, { deleted: true });
+				const result = await deleteFigureFiles(url, figures.get(url)!.bucket, env);
 				deleted.push(url);
+				numFilesDeleted += result.numFilesDeleted;
+				if (!result.filesDeleted) filesNotRemoved.push(url);
 			} catch (error) {
-				console.error(`Bulk delete: failed to mark ${url} as deleted:`, error);
-				failed.push({ figureUrl: url, message: 'Failed to mark figure as deleted' });
+				if (!(error instanceof FigureDeleteError)) console.error(`Bulk delete: failed to delete ${url}:`, error);
+				const message = error instanceof FigureDeleteError ? error.message : 'Failed to delete figure';
+				failed.push({ figureUrl: url, message });
 			}
 		});
 		if (deleted.length > 0) {
@@ -66,7 +72,15 @@ export async function handleDeleteBulkFigures(request: Request, env: Env, rateLi
 				.run();
 		}
 
-		return json({ success: true, message: `Deleted ${deleted.length} figure(s)`, deletedCount: deleted.length, failed }, 200, {
+		const payload = {
+			success: true,
+			message: `Deleted ${deleted.length} figure(s)`,
+			deletedCount: deleted.length,
+			numFilesDeleted,
+			failed,
+			filesNotRemoved,
+		};
+		return json(payload, 200, {
 			'X-RateLimit-Limit': '30',
 			'X-RateLimit-Remaining': rateLimitResult.remaining.toString(),
 			'X-RateLimit-Reset': Math.ceil(rateLimitResult.resetTime / 1000).toString(),
