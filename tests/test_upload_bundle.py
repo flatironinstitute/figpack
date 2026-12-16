@@ -96,10 +96,7 @@ def test_upload_single_file_with_signed_url(tmp_path):
 
         assert result == "test.txt"
         mock_put.assert_called_once()
-        assert (
-            mock_put.call_args[1]["headers"]["Content-Type"]
-            == "application/octet-stream"
-        )
+        assert mock_put.call_args[1]["headers"]["Content-Type"] == "text/plain"
 
 
 def test_upload_single_file_with_retry(tmp_path):
@@ -180,6 +177,15 @@ def test_determine_content_type():
     assert _determine_content_type("test.js") == "application/javascript"
     assert _determine_content_type("test.png") == "image/png"
     assert _determine_content_type("test.zattrs") == "application/json"
+    assert _determine_content_type("assets/a.svg") == "image/svg+xml"
+    assert _determine_content_type("assets/a.jpg") == "image/jpeg"
+    assert _determine_content_type("assets/a.woff2") == "font/woff2"
+    assert _determine_content_type("assets/a.wasm") == "application/wasm"
+    assert _determine_content_type("assets/a.js.map") == "application/json"
+    assert _determine_content_type("site.webmanifest") == "application/manifest+json"
+    assert _determine_content_type("favicon.ico") == "image/x-icon"
+    assert _determine_content_type("clip.mp4") == "video/mp4"
+    assert _determine_content_type("Logo.PNG") == "image/png"
     assert _determine_content_type("test.unknown") == "application/octet-stream"
     assert _determine_content_type("no_extension") == "application/octet-stream"
 

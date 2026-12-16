@@ -16,7 +16,67 @@ function isZarrChunk(fileName: string): boolean {
 	return fileName.length > 0 && !fileName.startsWith('.') && !fileName.endsWith('.');
 }
 
-function validateFilePath(path: string): { valid: boolean } {
+// Static web-app asset types (as emitted by Vite and similar bundlers). Files with
+// these extensions may be uploaded at the figure's top level (where Vite copies
+// public/ files), under assets/, or in nested folders, but never inside data.zarr/.
+const STATIC_ASSET_EXTENSIONS = new Set([
+	// code and styles
+	'js',
+	'mjs',
+	'css',
+	'map',
+	'wasm',
+	// images
+	'png',
+	'jpg',
+	'jpeg',
+	'gif',
+	'webp',
+	'avif',
+	'svg',
+	'ico',
+	// fonts
+	'woff',
+	'woff2',
+	'ttf',
+	'otf',
+	// data
+	'json',
+	'txt',
+	'csv',
+	'webmanifest',
+	// media
+	'mp3',
+	'mp4',
+	'webm',
+	'ogg',
+	'wav',
+]);
+
+// Files the server writes into the figure folder itself; clients may not upload them.
+const RESERVED_FILE_PATHS = new Set(['figpack.json']);
+
+// Rejects absolute paths, backslashes, control characters, and empty, "." or ".." segments.
+function hasSafePathShape(path: string): boolean {
+	if (typeof path !== 'string' || path.length === 0) return false;
+	if (path.startsWith('/') || path.includes('\\')) return false;
+	if (/[\x00-\x1f\x7f]/.test(path)) return false;
+	return path.split('/').every((segment) => segment !== '' && segment !== '.' && segment !== '..');
+}
+
+function fileExtension(path: string): string {
+	const fileName = path.split('/').pop() || '';
+	const dot = fileName.lastIndexOf('.');
+	// No extension for names without a dot or dotfiles like ".zattrs"
+	if (dot <= 0) return '';
+	return fileName.slice(dot + 1).toLowerCase();
+}
+
+export function validateFilePath(path: string): { valid: boolean } {
+	if (!hasSafePathShape(path) || RESERVED_FILE_PATHS.has(path)) {
+		return { valid: false };
+	}
+
 	// Check exact matches first
 	if (path === 'index.html' || path === 'manifest.json' || path === 'extension_manifest.json') {
 		return { valid: true };
@@ -58,14 +118,14 @@ function validateFilePath(path: string): { valid: boolean } {
 				return { valid: true };
 			}
 		}
+		// Nothing else is allowed inside data.zarr/
+		return { valid: false };
 	}
 
-	// Check assets directory
-	if (path.startsWith('assets/')) {
-		const fileName = path.substring('assets/'.length);
-		if (fileName.endsWith('.js') || fileName.endsWith('.css')) {
-			return { valid: true };
-		}
+	// Static web-app assets: top level (Vite's public/ files), assets/, or nested folders.
+	// This also covers the previous assets/*.js|css and assets/neurosift-logo*.png rules.
+	if (STATIC_ASSET_EXTENSIONS.has(fileExtension(path))) {
+		return { valid: true };
 	}
 
 	return { valid: false };

@@ -305,14 +305,38 @@ export async function uploadFigureFiles(
  */
 function _determineContentType(filePath: string): string {
   const fileName = filePath.split("/").pop() || "";
-  const extension = fileName.includes(".") ? fileName.split(".").pop() : "";
+  const extension = fileName.includes(".")
+    ? (fileName.split(".").pop() || "").toLowerCase()
+    : "";
 
   const contentTypeMap: { [key: string]: string } = {
     json: "application/json",
     html: "text/html",
     css: "text/css",
     js: "application/javascript",
+    mjs: "application/javascript",
+    map: "application/json",
+    wasm: "application/wasm",
+    txt: "text/plain",
+    csv: "text/csv",
+    webmanifest: "application/manifest+json",
     png: "image/png",
+    jpg: "image/jpeg",
+    jpeg: "image/jpeg",
+    gif: "image/gif",
+    webp: "image/webp",
+    avif: "image/avif",
+    svg: "image/svg+xml",
+    ico: "image/x-icon",
+    woff: "font/woff",
+    woff2: "font/woff2",
+    ttf: "font/ttf",
+    otf: "font/otf",
+    mp3: "audio/mpeg",
+    mp4: "video/mp4",
+    webm: "video/webm",
+    ogg: "audio/ogg",
+    wav: "audio/wav",
     zattrs: "application/json",
     zgroup: "application/json",
     zarray: "application/json",
