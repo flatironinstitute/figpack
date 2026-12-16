@@ -96,10 +96,7 @@ def test_upload_single_file_with_signed_url(tmp_path):
 
         assert result == "test.txt"
         mock_put.assert_called_once()
-        assert (
-            mock_put.call_args[1]["headers"]["Content-Type"]
-            == "application/octet-stream"
-        )
+        assert mock_put.call_args[1]["headers"]["Content-Type"] == "text/plain"
 
 
 def test_upload_single_file_with_retry(tmp_path):
